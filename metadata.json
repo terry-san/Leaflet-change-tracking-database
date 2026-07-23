@@ -1,0 +1,6 @@
+{
+  "name": "LEAFLET 歷史修改紀錄資料庫",
+  "description": "記錄、分析並管理 LEAFLET 與機種修改歷史紀錄的雲端資料庫系統，支援 AI 自動解析日期、機種與修改內容、時間軸視覺化 Dashboard 與後台標籤管理。",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,30 @@
+{
+  "entities": {
+    "modification_records": {
+      "title": "Modification Record",
+      "description": "Records of modification events for LEAFLET machine models",
+      "properties": {
+        "date": { "type": "string", "description": "Date of modification (YYYY-MM-DD)" },
+        "model": { "type": "string", "description": "Machine model code/name" },
+        "title": { "type": "string", "description": "Brief title of the modification" },
+        "description": { "type": "string", "description": "Detailed description of modifications made" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Category tags" },
+        "imageUrl": { "type": "string", "description": "Base64 data or image URL" },
+        "originalInput": { "type": "string", "description": "Original user pasted text or OCR text" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update timestamp" }
+      },
+      "required": ["date", "model", "description", "tags"]
+    },
+    "custom_tags": {
+      "title": "Custom Tag",
+      "description": "User defined tag categories for modification classification",
+      "properties": {
+        "name": { "type": "string", "description": "Tag name" },
+        "color": { "type": "string", "description": "Tag badge color" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" }
+      },
+      "required": ["name"]
+    }
+  }
+}
