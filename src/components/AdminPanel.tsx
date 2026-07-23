@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Settings,
   Tag,
@@ -24,7 +24,13 @@ import {
 } from "lucide-react";
 import { CustomTag, ModificationRecord } from "../types";
 import { ConfirmModal } from "./ConfirmModal";
-import { loginWithGoogle, logoutGoogle, ADMIN_EMAIL } from "../lib/firebase";
+import {
+  loginWithGoogle,
+  loginWithGoogleRedirect,
+  checkRedirectResult,
+  logoutGoogle,
+  ADMIN_EMAIL
+} from "../lib/firebase";
 
 interface AdminPanelProps {
   customTags: CustomTag[];
@@ -100,10 +106,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }, 3000);
   };
 
-  const handleGoogleSignIn = async () => {
+  useEffect(() => {
+    if (!isAdminLoggedIn) {
+      checkRedirectResult()
+        .then(async (user) => {
+          if (user) {
+            const userEmail = (user.email || "").toLowerCase().trim();
+            if (userEmail === ADMIN_EMAIL.toLowerCase()) {
+              showToast(`歡迎回來！Google 帳號 (${user.email}) 驗證成功`);
+              onAdminLogin("admin", "google_oauth");
+            } else {
+              await logoutGoogle();
+              setLoginError(`權限不足：Google 帳號「${user.email}」未獲得管理者權限 (已綁定帳號: ${ADMIN_EMAIL})`);
+            }
+          }
+        })
+        .catch((err) => {
+          console.error("Redirect login check failed:", err);
+        });
+    }
+  }, [isAdminLoggedIn]);
+
+  const handleGoogleSignIn = async (useRedirect = false) => {
     setIsGoogleSigningIn(true);
     setLoginError(null);
     try {
+      if (useRedirect) {
+        await loginWithGoogleRedirect();
+        return;
+      }
+
       const user = await loginWithGoogle();
       const userEmail = (user.email || "").toLowerCase().trim();
       if (userEmail === ADMIN_EMAIL.toLowerCase()) {
@@ -115,8 +147,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
     } catch (err: any) {
       console.error("Google sign-in error:", err);
-      if (err?.code !== "auth/popup-closed-by-user") {
-        setLoginError("Google 帳號驗證失敗，請重新嘗試");
+      const errCode = err?.code || "";
+      
+      if (errCode === "auth/unauthorized-domain") {
+        setLoginError(
+          `網域未授權 (${window.location.hostname})：請至 Firebase Console -> Authentication -> Settings -> Authorized domains 將目前的網域新增至授權清單。`
+        );
+      } else if (errCode === "auth/operation-not-allowed") {
+        setLoginError(
+          "Firebase 未啟用 Google 登入方式：請至 Firebase Console -> Authentication -> Sign-in method 點擊啟用「Google」。"
+        );
+      } else {
+        setLoginError(
+          `Google 驗證視窗已被關閉或發生錯誤 (${errCode || "無效請求"})。請確認在 Firebase Console 的 Authentication 頁面已啟用「Google」登入服務，且已被新增為授權網域 (Authorized Domain)。`
+        );
       }
     } finally {
       setIsGoogleSigningIn(false);
@@ -244,7 +288,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {/* Google OAuth Login Button */}
             <button
               type="button"
-              onClick={handleGoogleSignIn}
+              onClick={() => handleGoogleSignIn(false)}
               disabled={isGoogleSigningIn}
               className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm shadow-sm hover:shadow transition flex items-center justify-center space-x-2.5 disabled:opacity-50"
             >
@@ -269,10 +313,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <span>{isGoogleSigningIn ? "Google 驗證處理中..." : "使用 Google 帳號登入"}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => handleGoogleSignIn(true)}
+              disabled={isGoogleSigningIn}
+              className="w-full text-xs text-indigo-600 hover:text-indigo-800 font-medium text-center py-1.5 transition flex items-center justify-center space-x-1"
+            >
+              <span>若彈出視窗遭封鎖，點此改用「頁面轉向登入」</span>
+            </button>
+
             {loginError && (
-              <p className="text-xs text-rose-600 bg-rose-50 p-3 rounded-xl border border-rose-200 font-semibold text-center leading-relaxed">
-                {loginError}
-              </p>
+              <div className="text-xs text-rose-700 bg-rose-50 p-3.5 rounded-2xl border border-rose-200 font-medium space-y-1.5 leading-relaxed">
+                <p className="font-bold text-rose-800 flex items-center space-x-1">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>登入驗證提示：</span>
+                </p>
+                <p>{loginError}</p>
+              </div>
             )}
           </div>
         </div>

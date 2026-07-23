@@ -17,6 +17,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   User,
@@ -36,11 +38,22 @@ export const db = getFirestore(
 // Initialize Firebase Auth
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
 export const ADMIN_EMAIL = "kwang0923@gmail.com";
 
 export async function loginWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function loginWithGoogleRedirect(): Promise<void> {
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function checkRedirectResult(): Promise<User | null> {
+  const result = await getRedirectResult(auth);
+  return result ? result.user : null;
 }
 
 export async function logoutGoogle(): Promise<void> {
