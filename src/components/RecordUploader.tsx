@@ -56,6 +56,43 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
   const [isSavedSuccess, setIsSavedSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Helper to compress image base64 down to max 1024px and JPEG quality
+  const compressImageBase64 = (dataUrl: string, maxDim = 1024, quality = 0.8): Promise<string> => {
+    return new Promise((resolve) => {
+      if (!dataUrl || !dataUrl.startsWith("data:image")) {
+        resolve(dataUrl);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        let width = img.width;
+        let height = img.height;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        } else {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  };
+
   // Global Paste handler for image / text pasting
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
@@ -68,10 +105,11 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
           const blob = item.getAsFile();
           if (blob) {
             const reader = new FileReader();
-            reader.onload = (evt) => {
+            reader.onload = async (evt) => {
               const base64 = evt.target?.result as string;
               if (base64) {
-                setSelectedImageBase64(base64);
+                const compressed = await compressImageBase64(base64);
+                setSelectedImageBase64(compressed);
                 setInputMode("image");
               }
             };
@@ -90,10 +128,11 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (evt) => {
+      reader.onload = async (evt) => {
         const base64 = evt.target?.result as string;
         if (base64) {
-          setSelectedImageBase64(base64);
+          const compressed = await compressImageBase64(base64);
+          setSelectedImageBase64(compressed);
         }
       };
       reader.readAsDataURL(file);
@@ -105,10 +144,11 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
     const file = e.dataTransfer.files?.[0];
     if (file && file.type.startsWith("image/")) {
       const reader = new FileReader();
-      reader.onload = (evt) => {
+      reader.onload = async (evt) => {
         const base64 = evt.target?.result as string;
         if (base64) {
-          setSelectedImageBase64(base64);
+          const compressed = await compressImageBase64(base64);
+          setSelectedImageBase64(compressed);
           setInputMode("image");
         }
       };
@@ -128,14 +168,20 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
     setIsSavedSuccess(false);
 
     try {
+      let processedImage = selectedImageBase64;
+      if (processedImage) {
+        processedImage = await compressImageBase64(processedImage, 1024, 0.8);
+      }
+
       const payload: any = {
         text: pastedText,
         customTags: customTags.map((t) => t.name),
       };
 
-      if (selectedImageBase64) {
-        payload.imageBase64 = selectedImageBase64;
-        payload.mimeType = "image/jpeg";
+      if (processedImage) {
+        payload.imageBase64 = processedImage;
+        const mimeMatch = processedImage.match(/^data:(image\/\w+);base64,/);
+        payload.mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
       }
 
       const res = await fetch("/api/analyze-modification", {
@@ -146,10 +192,23 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const responseText = await res.text();
+      let json: any = {};
+
+      try {
+        json = JSON.parse(responseText);
+      } catch (parseErr) {
+        const trimmedResp = responseText.trim().toLowerCase();
+        if (trimmedResp.startsWith("<!doctype") || trimmedResp.startsWith("<html")) {
+          throw new Error(
+            "伺服器回應了 HTML 網頁而非 JSON。若專案部署於 GitHub Pages 等純靜態網域，後端 API 服務 (Node.js) 無法運行。請確認後端 Node.js 伺服器正在運行或部署至支援 API 的雲端環境。"
+          );
+        }
+        throw new Error(`伺服器回應格式錯誤 (${res.status}): ${responseText.slice(0, 100)}`);
+      }
 
       if (!res.ok || !json.success) {
-        throw new Error(json.error || "AI 分析錯誤");
+        throw new Error(json.error || "AI 分析過程發生錯誤，請重新重試");
       }
 
       const data = json.data;
@@ -618,8 +677,9 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
       <CameraModal
         isOpen={isCameraOpen}
         onClose={() => setIsCameraOpen(false)}
-        onCapture={(img) => {
-          setSelectedImageBase64(img);
+        onCapture={async (img) => {
+          const compressed = await compressImageBase64(img);
+          setSelectedImageBase64(compressed);
           setInputMode("image");
         }}
       />

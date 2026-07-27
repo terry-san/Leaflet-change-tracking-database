@@ -10,7 +10,18 @@ const app = express();
 const PORT = 3000;
 
 // Increase payload limit for base64 image uploads
-app.use(express.json({ limit: "25mb" }));
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// Express JSON Error Handler (e.g. Entity Too Large)
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && (err.type === "entity.too.large" || err.status === 413)) {
+    return res.status(413).json({
+      error: "圖片上傳檔案過大，請選用較小尺寸的圖片。",
+    });
+  }
+  next(err);
+});
 
 // Initialize Gemini lazily or safely
 function getGeminiClient() {
@@ -118,6 +129,13 @@ app.post("/api/analyze-modification", async (req, res) => {
       error: err?.message || "AI 分析過程發生錯誤，請稍後重試。",
     });
   }
+});
+
+// Fallback for unhandled /api routes to prevent returning index.html
+app.all("/api/*", (req, res) => {
+  res.status(404).json({
+    error: `API 端點未找到: ${req.method} ${req.path}。請確認後端 Node.js 伺服器正在運行。`,
+  });
 });
 
 async function startServer() {
