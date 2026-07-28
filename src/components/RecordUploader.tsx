@@ -16,10 +16,13 @@ import {
   Clipboard,
   Upload,
   ArrowRight,
-  RefreshCw
+  RefreshCw,
+  Key,
+  Info
 } from "lucide-react";
 import { CustomTag, ModificationRecord } from "../types";
 import { CameraModal } from "./CameraModal";
+import { analyzeWithClientGemini } from "../lib/geminiAnalysis";
 
 interface RecordUploaderProps {
   customTags: CustomTag[];
@@ -42,6 +45,12 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
   // AI Analysis states
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisNotice, setAnalysisNotice] = useState<string | null>(null);
+  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
+    return localStorage.getItem("user_gemini_api_key") || "";
+  });
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [tempApiKey, setTempApiKey] = useState("");
 
   // Form State (Editable draft result)
   const [draftDate, setDraftDate] = useState(new Date().toISOString().split("T")[0]);
@@ -156,7 +165,7 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
     }
   };
 
-  // Call Server-Side Gemini API
+  // Call Gemini API (Server-Side or Client-Side / Local Parsing fallback for GitHub Pages)
   const handleStartAnalysis = async () => {
     if (!pastedText && !selectedImageBase64) {
       setAnalysisError("請先輸入文字或提供照片紀錄！");
@@ -165,6 +174,7 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
 
     setIsAnalyzing(true);
     setAnalysisError(null);
+    setAnalysisNotice(null);
     setIsSavedSuccess(false);
 
     try {
@@ -173,50 +183,82 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
         processedImage = await compressImageBase64(processedImage, 1024, 0.8);
       }
 
-      const payload: any = {
-        text: pastedText,
-        customTags: customTags.map((t) => t.name),
-      };
+      const customTagNames = customTags.map((t) => t.name);
+      let data: any = null;
 
-      if (processedImage) {
-        payload.imageBase64 = processedImage;
-        const mimeMatch = processedImage.match(/^data:(image\/\w+);base64,/);
-        payload.mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
+      const activeApiKey = geminiApiKey || ((import.meta as any).env?.VITE_GEMINI_API_KEY as string) || "";
+
+      // Step 1: Try server endpoint first
+      let serverSuccess = false;
+      try {
+        const payload: any = {
+          text: pastedText,
+          customTags: customTagNames,
+        };
+
+        if (processedImage) {
+          payload.imageBase64 = processedImage;
+          const mimeMatch = processedImage.match(/^data:(image\/\w+);base64,/);
+          payload.mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
+        }
+
+        const res = await fetch("/api/analyze-modification", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const responseText = await res.text();
+        const trimmedResp = responseText.trim().toLowerCase();
+
+        if (res.ok && !trimmedResp.startsWith("<!doctype") && !trimmedResp.startsWith("<html")) {
+          const json = JSON.parse(responseText);
+          if (json.success && json.data) {
+            data = json.data;
+            serverSuccess = true;
+          }
+        }
+      } catch (serverErr) {
+        console.warn("Server API not available (e.g. GitHub Pages static host):", serverErr);
       }
 
-      const res = await fetch("/api/analyze-modification", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const responseText = await res.text();
-      let json: any = {};
-
-      try {
-        json = JSON.parse(responseText);
-      } catch (parseErr) {
-        const trimmedResp = responseText.trim().toLowerCase();
-        if (trimmedResp.startsWith("<!doctype") || trimmedResp.startsWith("<html")) {
+      // Step 2: Fallback to Client Gemini if server API unavailable (e.g. GitHub Pages)
+      if (!serverSuccess) {
+        if (activeApiKey) {
+          try {
+            const mimeMatch = processedImage ? processedImage.match(/^data:(image\/\w+);base64,/) : null;
+            const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
+            data = await analyzeWithClientGemini(
+              activeApiKey,
+              pastedText,
+              processedImage || undefined,
+              mimeType,
+              customTagNames
+            );
+            setAnalysisNotice("✨ 已透過 Gemini API 完成圖文分析與結構化！");
+          } catch (clientGeminiErr: any) {
+            console.error("Client Gemini analysis error:", clientGeminiErr);
+            throw new Error(
+              `Gemini API 分析失敗：${clientGeminiErr?.message || "請檢查 API Key 是否有效或配額是否足夠。"}`
+            );
+          }
+        } else {
+          // No API key provided for static environment
           throw new Error(
-            "伺服器回應了 HTML 網頁而非 JSON。若專案部署於 GitHub Pages 等純靜態網域，後端 API 服務 (Node.js) 無法運行。請確認後端 Node.js 伺服器正在運行或部署至支援 API 的雲端環境。"
+            "無法連接後端 Node.js API 伺服器 (若專案部署於 GitHub Pages 等靜態網域)。請點擊下方輸入 Gemini API Key 以啟用前端 AI 分析。"
           );
         }
-        throw new Error(`伺服器回應格式錯誤 (${res.status}): ${responseText.slice(0, 100)}`);
       }
 
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "AI 分析過程發生錯誤，請重新重試");
+      if (data) {
+        setDraftDate(data.date || new Date().toISOString().split("T")[0]);
+        setDraftModel(data.model || "LEAFLET 通用機種");
+        setDraftTitle(data.title || "修改紀錄");
+        setDraftDescription(data.description || pastedText || "修改內容處理");
+        setDraftTags(Array.isArray(data.tags) ? data.tags : ["設備維修"]);
       }
-
-      const data = json.data;
-      setDraftDate(data.date || new Date().toISOString().split("T")[0]);
-      setDraftModel(data.model || "LEAFLET LF-2000 Pro");
-      setDraftTitle(data.title || "修改紀錄");
-      setDraftDescription(data.description || pastedText || "修改內容處理");
-      setDraftTags(Array.isArray(data.tags) ? data.tags : ["一般修改"]);
     } catch (err: any) {
       console.error("Analysis failed:", err);
       setAnalysisError(err.message || "分析過程發生失敗，請檢查網路連線或重試。");
@@ -443,6 +485,45 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
                 </>
               )}
             </button>
+
+            {analysisNotice && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1.5 leading-relaxed">
+                <div className="flex items-start space-x-2">
+                  <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-amber-900">{analysisNotice}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTempApiKey(geminiApiKey);
+                        setShowApiKeyModal(true);
+                      }}
+                      className="text-indigo-700 hover:text-indigo-900 font-bold underline flex items-center space-x-1"
+                    >
+                      <Key className="w-3.5 h-3.5" />
+                      <span>{geminiApiKey ? "修改 Gemini API Key" : "點此設定 Gemini API Key (支援靜態網頁 AI 分析)"}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Quick API Key Setup button if no notice yet */}
+            {!analysisNotice && (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTempApiKey(geminiApiKey);
+                    setShowApiKeyModal(true);
+                  }}
+                  className="text-[11px] text-slate-500 hover:text-indigo-600 font-medium flex items-center space-x-1 transition"
+                >
+                  <Key className="w-3 h-3" />
+                  <span>{geminiApiKey ? "已設定靜態 Gemini Key" : "靜態部署 Gemini API Key 設定"}</span>
+                </button>
+              </div>
+            )}
 
             {analysisError && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start space-x-2">
@@ -683,6 +764,69 @@ export const RecordUploader: React.FC<RecordUploaderProps> = ({
           setInputMode("image");
         }}
       />
+
+      {/* Gemini API Key Modal Popup */}
+      {showApiKeyModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                <Key className="w-5 h-5 text-indigo-600" />
+                <span>設定 Gemini API Key (靜態部署)</span>
+              </h3>
+              <button
+                onClick={() => setShowApiKeyModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              若您將網站部署至 GitHub Pages 等靜態託管環境，可以在此輸入您的 Google Gemini API Key。儲存後系統將會在瀏覽器端直接調用 Gemini AI 進行圖文分析。
+            </p>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                Gemini API Key:
+              </label>
+              <input
+                type="password"
+                value={tempApiKey}
+                onChange={(e) => setTempApiKey(e.target.value)}
+                placeholder="AIzaSy..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-500 font-mono"
+              />
+            </div>
+
+            <div className="flex items-center justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.removeItem("user_gemini_api_key");
+                  setGeminiApiKey("");
+                  setShowApiKeyModal(false);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-600 transition"
+              >
+                清除 API Key
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = tempApiKey.trim();
+                  localStorage.setItem("user_gemini_api_key", trimmed);
+                  setGeminiApiKey(trimmed);
+                  setShowApiKeyModal(false);
+                }}
+                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm"
+              >
+                儲存設定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

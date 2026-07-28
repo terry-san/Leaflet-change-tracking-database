@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import * as XLSX from "xlsx";
 import {
   Settings,
   Tag,
@@ -24,13 +25,6 @@ import {
 } from "lucide-react";
 import { CustomTag, ModificationRecord } from "../types";
 import { ConfirmModal } from "./ConfirmModal";
-import {
-  loginWithGoogle,
-  loginWithGoogleRedirect,
-  checkRedirectResult,
-  logoutGoogle,
-  ADMIN_EMAIL
-} from "../lib/firebase";
 
 interface AdminPanelProps {
   customTags: CustomTag[];
@@ -97,74 +91,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     onConfirm: () => {},
   });
 
-  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
-
   const showToast = (msg: string) => {
     setAdminToast(msg);
     setTimeout(() => {
       setAdminToast(null);
     }, 3000);
-  };
-
-  useEffect(() => {
-    if (!isAdminLoggedIn) {
-      checkRedirectResult()
-        .then(async (user) => {
-          if (user) {
-            const userEmail = (user.email || "").toLowerCase().trim();
-            if (userEmail === ADMIN_EMAIL.toLowerCase()) {
-              showToast(`歡迎回來！Google 帳號 (${user.email}) 驗證成功`);
-              onAdminLogin("admin", "google_oauth");
-            } else {
-              await logoutGoogle();
-              setLoginError(`權限不足：Google 帳號「${user.email}」未獲得管理者權限 (已綁定帳號: ${ADMIN_EMAIL})`);
-            }
-          }
-        })
-        .catch((err) => {
-          console.error("Redirect login check failed:", err);
-        });
-    }
-  }, [isAdminLoggedIn]);
-
-  const handleGoogleSignIn = async (useRedirect = false) => {
-    setIsGoogleSigningIn(true);
-    setLoginError(null);
-    try {
-      if (useRedirect) {
-        await loginWithGoogleRedirect();
-        return;
-      }
-
-      const user = await loginWithGoogle();
-      const userEmail = (user.email || "").toLowerCase().trim();
-      if (userEmail === ADMIN_EMAIL.toLowerCase()) {
-        showToast(`歡迎回來！Google 帳號 (${user.email}) 驗證成功`);
-        onAdminLogin("admin", "google_oauth");
-      } else {
-        await logoutGoogle();
-        setLoginError(`權限不足：Google 帳號「${user.email}」未獲得管理者權限 (已綁定帳號: ${ADMIN_EMAIL})`);
-      }
-    } catch (err: any) {
-      console.error("Google sign-in error:", err);
-      const errCode = err?.code || "";
-      
-      if (errCode === "auth/unauthorized-domain") {
-        setLoginError(
-          `網域未授權 (${window.location.hostname})：請至 Firebase Console -> Authentication -> Settings -> Authorized domains 將目前的網域新增至授權清單。`
-        );
-      } else if (errCode === "auth/operation-not-allowed") {
-        setLoginError(
-          "Firebase 未啟用 Google 登入方式：請至 Firebase Console -> Authentication -> Sign-in method 點擊啟用「Google」。"
-        );
-      } else {
-        setLoginError(
-          `Google 驗證視窗已被關閉或發生錯誤 (${errCode || "無效請求"})。請確認在 Firebase Console 的 Authentication 頁面已啟用「Google」登入服務，且已被新增為授權網域 (Authorized Domain)。`
-        );
-      }
-    } finally {
-      setIsGoogleSigningIn(false);
-    }
   };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
@@ -249,24 +180,60 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     });
   };
 
-  // Export database backup
-  const handleExportBackup = () => {
-    const backupData = {
-      app: "LEAFLET Modification Memory Database",
-      version: "1.0",
-      exportedAt: new Date().toISOString(),
-      customTags,
-      records,
-    };
+  // Export Excel backup
+  const handleExportExcel = () => {
+    try {
+      const recordsData = records.map((r) => ({
+        "日期": r.date || "",
+        "機種型號": r.model || "",
+        "修改標題": r.title || "",
+        "詳細說明備註": r.description || "",
+        "分類標籤": Array.isArray(r.tags) ? r.tags.join(", ") : "",
+        "照片紀錄": r.imageUrl ? "有圖片記錄" : "無圖片",
+        "建立時間": r.createdAt || "",
+        "系統識別碼": r.id || "",
+      }));
 
-    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `LEAFLET_DB_Backup_${new Date().toISOString().split("T")[0]}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+      const tagsData = customTags.map((t) => ({
+        "標籤名稱": t.name || "",
+        "色彩標記": t.color || "",
+        "說明備註": t.description || "",
+        "系統識別碼": t.id || "",
+      }));
+
+      const wb = XLSX.utils.book_new();
+
+      const wsRecords = XLSX.utils.json_to_sheet(recordsData);
+      wsRecords["!cols"] = [
+        { wch: 12 }, // 日期
+        { wch: 18 }, // 機種型號
+        { wch: 25 }, // 修改標題
+        { wch: 50 }, // 詳細說明備註
+        { wch: 22 }, // 分類標籤
+        { wch: 12 }, // 照片紀錄
+        { wch: 22 }, // 建立時間
+        { wch: 24 }, // 系統識別碼
+      ];
+      XLSX.utils.book_append_sheet(wb, wsRecords, "修改紀錄");
+
+      if (tagsData.length > 0) {
+        const wsTags = XLSX.utils.json_to_sheet(tagsData);
+        wsTags["!cols"] = [
+          { wch: 18 },
+          { wch: 30 },
+          { wch: 30 },
+          { wch: 24 },
+        ];
+        XLSX.utils.book_append_sheet(wb, wsTags, "系統標籤");
+      }
+
+      const fileName = `LEAFLET_修改紀錄報表_${new Date().toISOString().split("T")[0]}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+      showToast("已成功匯出 Excel 報表檔案 (.xlsx)！");
+    } catch (err: any) {
+      console.error("Failed to export Excel:", err);
+      showToast("匯出 Excel 過程中發生錯誤，請重試。");
+    }
   };
 
   // Render Login Form if Admin is NOT logged in
@@ -284,54 +251,58 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </p>
           </div>
 
-          <div className="space-y-4">
-            {/* Google OAuth Login Button */}
-            <button
-              type="button"
-              onClick={() => handleGoogleSignIn(false)}
-              disabled={isGoogleSigningIn}
-              className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm shadow-sm hover:shadow transition flex items-center justify-center space-x-2.5 disabled:opacity-50"
-            >
-              <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">管理者 ID：</label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="請輸入 ID"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-500 font-medium"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">管理者密碼：</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="請輸入密碼"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-500 font-medium pr-10"
+                  required
                 />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>{isGoogleSigningIn ? "Google 驗證處理中..." : "使用 Google 帳號登入"}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
 
             <button
-              type="button"
-              onClick={() => handleGoogleSignIn(true)}
-              disabled={isGoogleSigningIn}
-              className="w-full text-xs text-indigo-600 hover:text-indigo-800 font-medium text-center py-1.5 transition flex items-center justify-center space-x-1"
+              type="submit"
+              className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2"
             >
-              <span>若彈出視窗遭封鎖，點此改用「頁面轉向登入」</span>
+              <Lock className="w-4 h-4" />
+              <span>管理者登入</span>
             </button>
 
             {loginError && (
               <div className="text-xs text-rose-700 bg-rose-50 p-3.5 rounded-2xl border border-rose-200 font-medium space-y-1.5 leading-relaxed">
                 <p className="font-bold text-rose-800 flex items-center space-x-1">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>登入驗證提示：</span>
+                  <span>登入提示：</span>
                 </p>
                 <p>{loginError}</p>
               </div>
             )}
-          </div>
+          </form>
         </div>
       </div>
     );
@@ -356,11 +327,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
         <div className="flex items-center space-x-3 shrink-0">
           <button
-            onClick={handleExportBackup}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-semibold text-xs sm:text-sm rounded-xl flex items-center space-x-2 transition shadow-sm"
+            onClick={handleExportExcel}
+            className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-semibold text-xs sm:text-sm rounded-xl flex items-center space-x-2 transition shadow-sm"
           >
-            <Download className="w-4 h-4 text-indigo-600" />
-            <span>匯出 JSON 備份</span>
+            <Download className="w-4 h-4 text-emerald-600" />
+            <span>匯出 EXCEL 報表</span>
           </button>
 
           <button

@@ -31,18 +31,8 @@ export default function App() {
     return localStorage.getItem("leaflet_admin_logged_in") === "true";
   });
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user && user.email?.toLowerCase().trim() === ADMIN_EMAIL.toLowerCase()) {
-        setIsAdminLoggedIn(true);
-        localStorage.setItem("leaflet_admin_logged_in", "true");
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
   const handleAdminLogin = (u: string, p: string): boolean => {
-    if (p === "google_oauth" || p === "admin999" || p === "admin123" || p === "admin888" || p === "admin") {
+    if (u.trim() === "admin" && p === "administrator") {
       setIsAdminLoggedIn(true);
       localStorage.setItem("leaflet_admin_logged_in", "true");
       return true;
@@ -53,7 +43,6 @@ export default function App() {
   const handleAdminLogout = () => {
     setIsAdminLoggedIn(false);
     localStorage.removeItem("leaflet_admin_logged_in");
-    logoutGoogle().catch(() => {});
   };
 
   // Main Data States
