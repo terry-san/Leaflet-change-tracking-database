@@ -54,29 +54,57 @@ export async function analyzeWithClientGemini(
 
   contents.push({ text: promptText });
 
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          date: { type: Type.STRING, description: "YYYY-MM-DD format date" },
-          model: { type: Type.STRING, description: "Machine model code/name" },
-          title: { type: Type.STRING, description: "Short title summary" },
-          description: { type: Type.STRING, description: "Detailed summary of modifications made" },
-          tags: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Array of category tags",
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: "gemini-3.6-flash",
+      contents,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING, description: "YYYY-MM-DD format date" },
+            model: { type: Type.STRING, description: "Machine model code/name" },
+            title: { type: Type.STRING, description: "Short title summary" },
+            description: { type: Type.STRING, description: "Detailed summary of modifications made" },
+            tags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "Array of category tags",
+            },
+            confidence: { type: Type.NUMBER, description: "Confidence score 0.0 to 1.0" },
           },
-          confidence: { type: Type.NUMBER, description: "Confidence score 0.0 to 1.0" },
+          required: ["date", "model", "title", "description", "tags"],
         },
-        required: ["date", "model", "title", "description", "tags"],
       },
-    },
-  });
+    });
+  } catch (primaryErr: any) {
+    console.warn("gemini-3.6-flash call failed, trying fallback model gemini-2.5-flash...", primaryErr);
+    response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING, description: "YYYY-MM-DD format date" },
+            model: { type: Type.STRING, description: "Machine model code/name" },
+            title: { type: Type.STRING, description: "Short title summary" },
+            description: { type: Type.STRING, description: "Detailed summary of modifications made" },
+            tags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "Array of category tags",
+            },
+            confidence: { type: Type.NUMBER, description: "Confidence score 0.0 to 1.0" },
+          },
+          required: ["date", "model", "title", "description", "tags"],
+        },
+      },
+    });
+  }
 
   const responseText = response.text || "{}";
   const result = JSON.parse(responseText);
